@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Prime Assistant</title>
+<style>
+  :root {
+    --bg: #0f1117; --panel: #161922; --panel-2: #1d2130; --border: #2a2f3e;
+    --text: #e6e8ef; --muted: #8a92a6; --accent: #6366f1; --accent-hover: #7c7ff5;
+    --danger: #ef4444; --ok: #10b981;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,sans-serif;background:var(--bg);color:var(--text)}
+  button,input{font:inherit;color:inherit}
+  button{min-height:44px;min-width:44px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);padding:0 14px;cursor:pointer}
+  button:disabled,input:disabled{opacity:.4}
+  :focus-visible{outline:2px solid var(--accent-hover);outline-offset:2px}
+  #app{height:100vh;height:100dvh}
+  #sidebar{position:fixed;inset:0 auto 0 0;width:min(85vw,320px);z-index:20;background:var(--panel);display:flex;flex-direction:column;gap:12px;padding:calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));transform:translateX(-100%);visibility:hidden;transition:.2s}
+  .menu #sidebar{transform:none;visibility:visible}
+  .menu #scrim{position:fixed;inset:0;background:#0009;z-index:10}
+  h1{font-size:18px;margin:0}
+  .subtitle,#storage-info,.meta,.status{font-size:12px;color:var(--muted)}
+  #slots{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
+  .slot{display:flex;gap:6px;align-items:center}
+  .slot .open{flex:1;min-width:0;text-align:left;padding:8px 12px}
+  .slot.active .open{border-color:var(--accent)}
+  .title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #new-slot,#composer button,.upload-btn{background:var(--accent);border-color:var(--accent);color:#fff}
+  #main{display:flex;flex-direction:column;height:100%;min-width:0}
+  #header{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;border-bottom:1px solid var(--border)}
+  #conv-title{flex:1;min-width:0}
+  .status{width:100%}.status:empty{display:none}
+  #chat{flex:1;overflow-y:auto;padding:16px 12px;display:flex;flex-direction:column;gap:12px}
+  #chat:empty{display:none}
+  .msg{flex-shrink:0;max-width:92%;padding:10px 14px;border-radius:14px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+  .user{align-self:flex-end;background:var(--accent);color:#fff}
+  .assistant{align-self:flex-start;background:var(--panel-2)}
+  .system{align-self:center;font-size:12px;color:var(--muted)}
+  .citations{margin-top:8px;font-size:12px;color:var(--muted);display:flex;gap:6px;flex-wrap:wrap}
+  #chips{display:flex;gap:8px;overflow-x:auto;padding:0 12px 8px;flex-shrink:0}
+  #chips button{flex:0 0 auto;white-space:nowrap;font-size:13px}
+  #composer{display:flex;gap:8px;padding:8px 12px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--border)}
+  #composer input{flex:1;min-width:0;font-size:16px;background:var(--panel-2);border:1px solid var(--border);border-radius:10px;padding:0 14px}
+  #empty{flex:1;overflow-y:auto;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;color:var(--muted)}
+  #empty h2{color:var(--text);margin:0}#empty p{margin:0;line-height:1.6;max-width:42ch}
+  .upload-btn{width:100%;max-width:320px;min-height:52px}
+  input[type=file]{display:none}
+  .progress{width:100%;max-width:320px;height:6px;background:var(--panel-2)}.bar{height:100%;width:0;background:var(--accent)}
+  #toast{position:fixed;left:12px;right:12px;top:calc(64px + env(safe-area-inset-top));z-index:30;background:var(--panel-2);border:1px solid var(--border);border-radius:10px;padding:12px;display:none}
+  #toast.show{display:block}#toast.error{border-color:var(--danger)}#toast.ok{border-color:var(--ok)}
+  @media(min-width:800px){
+    #app{display:grid;grid-template-columns:300px minmax(0,1fr)}
+    #sidebar{position:static;width:auto;transform:none;visibility:visible;border-right:1px solid var(--border);min-height:0}
+    #menu-btn{display:none}
+    #chat,#chips,#composer{padding-left:max(24px,calc((100% - 760px)/2));padding-right:max(24px,calc((100% - 760px)/2))}
+  }
+
+  :root{color-scheme:dark}
+  @media(prefers-color-scheme:light){:root{color-scheme:light;--bg:#f7f8fc;--panel:#fff;--panel-2:#eceef6;--border:#d5d9e6;--text:#171a26;--muted:#596079;--accent:#4f46e5;--accent-hover:#4338ca}}
+  body{-webkit-tap-highlight-color:transparent}
+  button{transition:filter .15s,border-color .15s}
+  @media(hover:hover){button:hover:not(:disabled){border-color:var(--accent);filter:brightness(1.08)}}
+  #header{background:var(--panel)}
+  #conv-title{font-weight:600}
+  #new-slot{order:-1}
+  #sidebar h1,#sidebar .subtitle{order:-2}
+  .assistant{border:1px solid var(--border);max-width:100%;width:100%}
+  .assistant button{display:block;margin-top:12px;width:100%;font-size:14px;white-space:normal}
+  .verify{margin-top:8px;font-size:13px;font-weight:600}
+  #composer{background:var(--panel)}
+  #composer input,#composer button{min-height:48px;border-radius:24px}
+  #chips button{border-radius:22px}
+  #empty{justify-content:safe center}
+  #empty h2{font-size:24px}
+  .dragging #empty{outline:2px dashed var(--accent);outline-offset:-12px}
+  @media(min-width:800px){
+    .assistant button{width:auto}
+    #header{padding-left:24px;padding-right:24px}
+    .user{max-width:70%}
+    #chips{flex-wrap:wrap}
+  }
+  @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+  @media(min-width:800px){
+    #scrim{display:none!important}
+    #app{grid-template-rows:minmax(0,1fr)}
+    #main{min-height:0}
+  }
+  #empty footer{font-size:14px;margin-top:8px}
+  #empty footer a{color:var(--text);display:inline-block;padding:12px}
+  dialog{width:min(94vw,600px);background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:14px}
+  dialog::backdrop{background:#0009}
+  dialog textarea{width:100%;height:40dvh;font:16px system-ui;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:10px}
+  dialog div{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:10px}
+  #paste-add{background:var(--accent);color:#fff}
+  .install[hidden]{display:none}
+  #chips{font-size:13px;color:var(--muted)}
+  mark{background:#fbbf24;color:#111;border-radius:3px}
+  .passage{white-space:normal;margin-bottom:16px}.passage p{white-space:pre-wrap;margin:6px 0 0}
+  .source{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;color:var(--muted)}
+  .assistant .source button{width:auto;margin:0;flex:none}
+  #edit-name{display:block;width:100%;font-size:16px;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px;margin-top:6px}
+  #edit-files .file-row{display:flex;justify-content:space-between;align-items:center}.file-row span{min-width:0;overflow-wrap:anywhere}
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "pdfjs-dist": "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.0.379/build/pdf.min.mjs"
+  }
+}
+</script>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#4f46e5">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Prime Assistant">
+</head>
+<body>
+<div id="app">
+  <div id="scrim"></div>
+  <aside id="sidebar">
+    <h1><span class="dot"></span> Prime Assistant</h1>
+    <div class="subtitle">Private document search — all in your browser</div>
+    <div id="slots"></div>
+    <button id="new-slot">+ New conversation</button>
+    <button class="install" hidden>Install app</button>
+    <div id="storage-info">Storage: —</div>
+  </aside>
+  <main id="main">
+    <div id="header">
+      <button id="menu-btn" aria-label="Conversations">☰</button>
+      <div class="title" id="conv-title">No conversation</div>
+      <button id="add-btn" style="display:none">+ Add</button>
+      <input type="file" id="add-input" accept=".pdf,.docx,.txt,.md,.markdown" multiple>
+      <button id="edit-btn" style="display:none">Edit</button>
+      <div class="status" id="status"></div>
+    </div>
+    <div id="chat"></div>
+    <div id="chips" style="display:none"></div>
+    <div id="composer" style="display:none">
+      <input type="text" id="question" aria-label="Your question" enterkeyhint="send" placeholder="Search your documents" autocomplete="off" />
+      <button id="ask">Send</button>
+    </div>
+    <div id="empty"></div>
+  </main>
+</div>
+<div id="toast"></div>
+<dialog id="edit-box">
+  <label>Conversation name <input id="edit-name" maxlength="40"></label>
+  <div id="edit-files"></div>
+  <div><button id="clear-btn">Clear all</button><button id="edit-close">Cancel</button><button id="edit-save">Save name</button></div>
+</dialog>
+<dialog id="paste-box">
+  <textarea id="paste-text" aria-label="Text to add" placeholder="Paste your text here"></textarea>
+  <div><button id="paste-files">Choose files</button><button id="paste-cancel">Cancel</button><button id="paste-add">Add text</button></div>
+</dialog>
+
+<script type="module">
+import * as pdfjsLib from 'pdfjs-dist';
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.0.379/build/pdf.worker.min.mjs';
+
+/* ═══════════════════════════════════════════════════════════════
+   Prime Assistant — client-side RAG. No backend. No PDFs persisted.
+   Text is read in pages and stored in IndexedDB. Search matches words,
+   so no AI model is downloaded. Original files are never stored.
+   ═══════════════════════════════════════════════════════════════ */
+
+const MAX_SLOTS = 20;
+const MAX_PDF_BYTES = 100 * 1024 * 1024;
+const CHUNK_SIZE = 900;
+const CHUNK_OVERLAP = 150;
+const LOW_MEM = (navigator.deviceMemory ?? 8) <= 4 || matchMedia('(pointer: coarse)').matches;
+const EMBED_BATCH = LOW_MEM ? 8 : 32;
+const HISTORY_LIMIT = 40;
+let busy = false, generating = false, stopped = false, idleTimer;
+const MAX_CHUNKS = 20000;
+const TOP_K = 15;
+const SLOTS_KEY = 'primeai.slots.v1';
+
+/* ── Slot metadata (localStorage — tiny) ─────────────────────── */
+let state = loadState();
+function loadState() {
+  try { return JSON.parse(localStorage.getItem(SLOTS_KEY)) ?? { slots: [], activeId: null }; }
+  catch { return { slots: [], activeId: null }; }
+}
+function saveState() { localStorage.setItem(SLOTS_KEY, JSON.stringify(state)); }
+
+/* ── IndexedDB (chunks, messages) ────────────────────────────── */
+let dbPromise = null;
+function openDB() {
+  return (dbPromise ??= new Promise((res, rej) => {
+    const req = indexedDB.open('primeai', 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('chunks')) {
+        const s = db.createObjectStore('chunks', { keyPath: ['convId', 'idx'] });
+        s.createIndex('byConv', 'convId');
+      }
+      if (!db.objectStoreNames.contains('messages')) {
+        const s = db.createObjectStore('messages', { keyPath: ['convId', 'idx'] });
+        s.createIndex('byConv', 'convId');
+      }
+    };
+    req.onsuccess = () => res(req.result);
+    req.onerror = () => rej(req.error);
+  }));
+}
+async function dbPut(store, value) {
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readwrite');
+    tx.objectStore(store).put(value);
+    tx.oncomplete = res;
+    tx.onerror = () => rej(tx.error);
+  });
+}
+async function dbGetAll(store, convId) {
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readonly');
+    const req = tx.objectStore(store).index('byConv').getAll(IDBKeyRange.only(convId));
+    req.onsuccess = () => res(req.result);
+    req.onerror = () => rej(req.error);
+  });
+}
+async function dbDeleteConv(convId) {
+  const db = await openDB();
+  for (const store of ['chunks', 'messages']) {
+    await new Promise((res, rej) => {
+      const tx = db.transaction(store, 'readwrite');
+      const idx = tx.objectStore(store).index('byConv');
+      const req = idx.openCursor(IDBKeyRange.only(convId));
+      req.onsuccess = () => { const c = req.result; if (c) { c.delete(); c.continue(); } else res(); };
+      req.onerror = () => rej(req.error);
+    });
+  }
+}
+
+/* ── PDF ingestion ───────────────────────────────────────────── */
+function pageText(items) {
+  let out = '', lastY = null;
+  for (const it of items) {
+    if (!it.str.trim()) continue;
+    const y = it.transform[5], h = it.height || 10;
+    if (lastY !== null) {
+      const gap = lastY - y;
+      out += gap > h * 1.7 || gap < -h * 2 ? '\n' : ' '; // big jump = new paragraph
+    }
+    out += it.str;
+    lastY = y;
+  }
+  return out;
+}
+
+// Pack whole paragraphs into chunks; only very long ones split, at sentence ends.
+function splitChunks(text, size) {
+  const out = [];
+  let chunk = '';
+  for (const raw of text.split('\n')) {
+    const para = raw.replace(/\s+/g, ' ').trim();
+    if (!para) continue;
+    const pieces = para.length > size * 2 ? para.split(/(?<=[.!?])\s+/) : [para];
+    pieces.forEach((piece, i) => {
+      if (chunk && chunk.length + piece.length > size) { out.push(chunk); chunk = ''; }
+      chunk += (chunk ? (i ? ' ' : '\n') : '') + piece;
+    });
+  }
+  if (chunk) out.push(chunk);
+  return out;
+}
+
+const FILE_TYPES = /\.(pdf|docx|txt|md|markdown)$/i;
+
+function loadMammoth() {
+  if (window.mammoth) return window.mammoth;
+  return new Promise((res, rej) => {
+    const tag = document.createElement('script');
+    tag.src = 'https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js';
+    tag.onload = () => res(window.mammoth);
+    tag.onerror = () => rej(new Error('Could not load the Word reader. Check your connection.'));
+    document.head.appendChild(tag);
+  });
+}
+
+// Every format comes out looking like a PDF: numbered pages (or "parts") of text.
+async function openDoc(file) {
+  if (/\.pdf$/i.test(file.name)) {
+    const url = URL.createObjectURL(file);
+    try {
+      const pdf = await pdfjsLib.getDocument({ url, disableAutoFetch: true, disableStream: true }).promise;
+      return { numPages: pdf.numPages, getPage: (n) => pdf.getPage(n), destroy: async () => { await pdf.destroy(); URL.revokeObjectURL(url); } };
+    } catch (e) {
+      URL.revokeObjectURL(url);
+      throw new Error('Could not read PDF: ' + e.message);
+    }
+  }
+  const text = /\.docx$/i.test(file.name)
+    ? (await (await loadMammoth()).extractRawText({ arrayBuffer: await file.arrayBuffer() })).value
+    : await file.text();
+  const paragraphs = text.replace(/\r/g, '').split(/\n\s*\n/)
+    .flatMap((p) => (p.length > 1500 ? p.split('\n') : [p.replace(/\n/g, ' ')]));
+  const parts = [''];
+  for (const p of paragraphs) {
+    if (parts.at(-1).length > 3000) parts.push('');
+    parts[parts.length - 1] += p + '\n';
+  }
+  return { numPages: parts.length, getPage: async (n) => ({ plain: parts[n - 1], cleanup() {} }), destroy: async () => {} };
+}
+
+async function ingestPdf(file, convId, start, onProgress) {
+  if (file.size > MAX_PDF_BYTES) throw new Error(`File is ${(file.size / 1048576).toFixed(1)} MB — max is 100 MB.`);
+  const est = await navigator.storage.estimate();
+  if (est.quota - est.usage < 50 * 1048576) throw new Error('Low browser storage. Delete a conversation or clear site data.');
+
+
+  const pdf = await openDoc(file);
+
+  const totalPages = pdf.numPages;
+  let chunkIdx = start, pending = [];
+
+  const flush = async () => {
+    if (!pending.length) return;
+        const db = await openDB();
+    await new Promise((res, rej) => {
+      const tx = db.transaction('chunks', 'readwrite');
+      const st = tx.objectStore('chunks');
+      for (let i = 0; i < pending.length; i++) {
+        st.put({ convId, idx: chunkIdx++, text: pending[i].text, page: pending[i].page, file: file.name });
+      }
+      tx.oncomplete = res;
+      tx.onerror = () => rej(tx.error);
+    });
+    pending = [];
+  };
+
+  let pagesWithText = 0;
+  try {
+  for (let p = 1; p <= totalPages && chunkIdx < MAX_CHUNKS; p++) {
+    const page = await pdf.getPage(p);
+        const text = page.plain ?? pageText((await page.getTextContent()).items);
+    page.cleanup();
+    if (text.trim()) {
+      pagesWithText++;
+      for (const c of splitChunks(text, CHUNK_SIZE)) {
+        pending.push({ text: c, page: p });
+        if (pending.length >= EMBED_BATCH) await flush();
+      }
+    }
+    if (p % 5 === 0 || p === totalPages) {
+      onProgress?.({ page: p, totalPages, chunks: chunkIdx, phase: 'Extracting' });
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  }
+  if (pending.length) { onProgress?.({ page: totalPages, totalPages, chunks: chunkIdx, phase: 'Saving' }); await flush(); }
+
+  } finally {
+    await pdf.destroy();
+  }
+  if (chunkIdx === start) throw new Error('No text found. Scanned pages cannot be read.');
+
+  return { chunks: chunkIdx - start, pages: totalPages, pagesWithText, fileName: file.name, fileSize: file.size };
+}
+
+/* ── Retrieval ───────────────────────────────────────────────── */
+// Phone search: match words, no search model needed.
+const stem = (w) => (w.length > 3 ? w.replace(/s$/, '') : w);
+const words = (t) => (t.toLowerCase().match(/[\p{L}\p{N}]+(?:\.\p{N}+)*/gu) ?? []).map(stem);
+const STOP = new Set('tell explain give the and for are was were what which who how does this that with from about mentioned any'.split(' ').map(stem));
+const queryTerms = (q) => [...new Set(words(q))].filter((w) => (w.length > 2 || /\d/.test(w)) && !STOP.has(w));
+
+async function retrieve(convId, question) {
+  const terms = queryTerms(question);
+  if (!terms.length) return [];
+  const db = await openDB();
+  const store = () => db.transaction('chunks').objectStore('chunks');
+  const found = [], df = terms.map(() => 0);
+  let total = 0;
+  await new Promise((res, rej) => {
+    const req = store().index('byConv').openCursor(IDBKeyRange.only(convId));
+    req.onerror = () => rej(req.error);
+    req.onsuccess = () => {
+      const cur = req.result;
+      if (!cur) return res();
+      total++;
+      const tf = terms.map(() => 0);
+      for (const w of words(cur.value.text)) { const i = terms.indexOf(w); if (i >= 0) tf[i]++; }
+      tf.forEach((n, i) => { if (n) df[i]++; });
+      if (tf.some(Boolean)) found.push({ idx: cur.value.idx, tf });
+      cur.continue();
+    };
+  });
+  const score = (f) => f.tf.reduce((sum, n, i) => sum + (n ? Math.log(1 + total / df[i]) * n / (n + 1.2) : 0), 0);
+  const best = found.map((f) => ({ idx: f.idx, s: score(f) })).sort((a, b) => b.s - a.s).slice(0, TOP_K);
+  return Promise.all(best.map((b) => new Promise((res, rej) => {
+    const req = store().get([convId, b.idx]);
+    req.onsuccess = () => res(req.result);
+    req.onerror = () => rej(req.error);
+  })));
+}
+
+/* ── UI helpers ──────────────────────────────────────────────── */
+const $ = (s) => document.querySelector(s);
+const el = {
+  slots: $('#slots'), newSlot: $('#new-slot'), storageInfo: $('#storage-info'),
+  convTitle: $('#conv-title'), clearBtn: $('#clear-btn'), status: $('#status'),
+  chat: $('#chat'), composer: $('#composer'), question: $('#question'), ask: $('#ask'),
+  chips: $('#chips'), empty: $('#empty'), toast: $('#toast'),
+};
+let toastTimer;
+function toast(msg, type = '') {
+  el.toast.textContent = msg;
+  el.toast.className = 'show ' + type;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.toast.className = type), 4000);
+}
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const currentConv = () => state.slots.find((s) => s.id === state.activeId) ?? null;
+const nextMsgIdx = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);
+
+/* ── Rendering ───────────────────────────────────────────────── */
+function renderSlots() {
+  el.slots.innerHTML = state.slots.length ? '' : '<div class="meta">No conversations yet</div>';
+  for (const s of state.slots) {
+    const div = document.createElement('div');
+    div.className = 'slot' + (s.id === state.activeId ? ' active' : '');
+    div.innerHTML = `<button class="open"><div class="title">${escapeHtml(s.title)}</div><div class="meta">${s.chunks ? (s.files?.length > 1 ? s.files.length + ' files, ' : '') + s.pages + ' pages' : 'Empty'}</div></button><button aria-label="Delete">×</button>`;
+    div.firstChild.onclick = () => selectSlot(s.id);
+    div.lastChild.onclick = () => { if (!isBusy() && confirm(`Delete "${s.title}"? This cannot be undone.`)) deleteSlot(s.id); };
+    el.slots.appendChild(div);
+  }
+  const full = state.slots.length >= MAX_SLOTS;
+  el.newSlot.disabled = full;
+  el.newSlot.textContent = full ? `Limit of ${MAX_SLOTS} reached` : '+ New conversation';
+}
+
+const closeMenu = () => document.body.classList.remove('menu');
+function isBusy() {
+  if (busy) toast('Wait for the current task to finish.');
+  return busy;
+}
+function showChat(on) {
+  el.composer.style.display = on ? 'flex' : 'none';
+  el.chips.style.display = on ? 'flex' : 'none';
+  el.clearBtn.style.display = on ? 'block' : 'none';
+  $('#add-btn').style.display = on ? 'block' : 'none';
+  $('#edit-btn').style.display = on ? 'block' : 'none';
+  if (on) {
+    el.empty.style.display = 'none';
+    suggestWord();
+  }
+}
+
+async function updateStorageInfo() {
+  try {
+    const { usage, quota } = await navigator.storage.estimate();
+    el.storageInfo.textContent = `Storage: ${(usage / 1048576).toFixed(1)} MB · ${(quota / 1073741824).toFixed(1)} GB available`;
+  } catch { el.storageInfo.textContent = 'Storage: unavailable'; }
+}
+
+function renderSources(div, cites) {
+  if (!cites?.length) return;
+  const cit = document.createElement('div');
+  cit.className = 'citations';
+  cit.textContent = 'Sources: ' + cites.map((c) => (typeof c === 'number' ? 'p.' + c : c)).join(', ');
+  div.appendChild(cit);
+  const note = document.createElement('div');
+  note.className = 'verify';
+  note.textContent = 'Verify answer from PDF';
+  div.appendChild(note);
+}
+function appendMessage(role, content, citations) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + role;
+  div.textContent = content;
+  renderSources(div, citations);
+  el.chat.appendChild(div);
+  while (el.chat.children.length > HISTORY_LIMIT) el.chat.firstChild.remove();
+  el.chat.scrollTop = el.chat.scrollHeight;
+  return div;
+}
+async function loadRecent(convId) {
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const out = [];
+    const req = db.transaction('messages').objectStore('messages').index('byConv').openCursor(IDBKeyRange.only(convId), 'prev');
+    req.onerror = () => rej(req.error);
+    req.onsuccess = () => {
+      const c = req.result;
+      if (!c || out.length >= HISTORY_LIMIT) return res(out.reverse());
+      out.push(c.value);
+      c.continue();
+    };
+  });
+}
+
+function renderUploadCard({ title, message }) {
+  el.empty.style.display = 'flex';
+  el.empty.innerHTML = `
+    <h2>${title}</h2>
+    <p>${message}</p>
+    <button class="upload-btn" id="upload-btn-inner">Choose files</button>
+    <button id="paste-open">Paste text</button>
+    <input type="file" id="file-input-inner" accept=".pdf,.docx,.txt,.md,.markdown" multiple />
+    <div class="progress" id="ingest-progress" style="display:none"><div class="bar" id="ingest-bar"></div></div>
+    <div id="ingest-status" style="font-size:12px;min-height:16px"></div>
+    <button class="install" hidden>Install app</button>
+    <footer><a href="https://chat.whatsapp.com/DHz4JB9D1FF1iREzSLNFUL" target="_blank" rel="noopener noreferrer">Join the developers' WhatsApp group</a></footer>`;
+  syncInstall();
+  $('#paste-open').onclick = () => pasteBox.showModal();
+  $('#upload-btn-inner').addEventListener('click', () => $('#file-input-inner').click());
+  $('#file-input-inner').addEventListener('change', (e) => {
+    handleFiles(e.target.files);
+    e.target.value = '';
+  });
+}
+
+function renderEmpty() {
+  state.activeId = null;
+  saveState();
+  renderSlots();
+  el.convTitle.textContent = 'Prime Assistant';
+  el.chat.innerHTML = '';
+  showChat(false);
+  renderUploadCard({ title: 'Search your documents', message: 'Choose or drop PDF, Word, text or Markdown files, or paste text. Your documents stay on this device. Answers are copied word for word from your file.' });
+}
+
+/* ── Slot lifecycle ──────────────────────────────────────────── */
+function addSlot() {
+  if (state.slots.length >= MAX_SLOTS) return null;
+  const slot = { id: crypto.randomUUID(), title: 'New conversation', createdAt: Date.now(), chunks: 0, pages: 0, fileName: null };
+  state.slots.push(slot);
+  state.activeId = slot.id;
+  saveState();
+  return slot;
+}
+function createSlot() {
+  if (isBusy()) return;
+  closeMenu();
+  renderEmpty();
+}
+
+async function deleteSlot(id) {
+  state.slots = state.slots.filter((s) => s.id !== id);
+  if (state.activeId === id) state.activeId = state.slots[0]?.id ?? null;
+  saveState();
+  await dbDeleteConv(id);
+  
+  renderSlots();
+  if (state.activeId) await selectSlot(state.activeId);
+  else renderEmpty();
+  await updateStorageInfo();
+}
+
+async function selectSlot(id) {
+  if (isBusy()) return;
+  closeMenu();
+  state.activeId = id;
+  saveState();
+  renderSlots();
+  const slot = currentConv();
+  if (!slot) return renderEmpty();
+  el.convTitle.textContent = slot.title;
+  el.chat.innerHTML = '';
+  el.empty.style.display = 'none';
+  el.status.textContent = '';
+  showChat(!!slot.chunks);
+  for (const m of await loadRecent(id)) {
+    if (m.results) appendResults(m.query, m.results);
+    else appendMessage(m.role, m.content, m.citations);
+  }
+
+  if (!slot.chunks) {
+    renderUploadCard({
+      title: 'Add your files',
+      message: 'Up to 100 MB each. Text is extracted, embedded locally, and stored in your browser.<br>The PDF itself is never stored.',
+    });
+  } else {
+    el.empty.style.display = 'none';
+  }
+}
+
+async function clearCurrentSlot() {
+  const slot = currentConv();
+  if (!slot || isBusy()) return;
+  if (!confirm(`Clear "${slot.title}" and its chat history?`)) return;
+  await dbDeleteConv(slot.id);
+  
+  Object.assign(slot, { title: 'New conversation', chunks: 0, pages: 0, fileName: null, files: [], next: 0, renamed: false });
+  saveState();
+  renderSlots();
+  await selectSlot(slot.id);
+  toast('Document cleared', 'ok');
+}
+
+/* ── File handling ───────────────────────────────────────────── */
+async function handleFiles(list) {
+  const files = [...list].filter((f) => FILE_TYPES.test(f.name));
+  if (!files.length) return toast('Use a PDF, Word (.docx), text or Markdown file.', 'error');
+  if (isBusy()) return;
+  const slot = currentConv() ?? addSlot();
+  if (!slot) return toast('Delete a conversation first.', 'error');
+  slot.files ??= slot.fileName ? [{ name: slot.fileName, pages: slot.pages }] : [];
+  setWorking(true);
+  const pick = $('#upload-btn-inner');
+  if (pick) pick.disabled = true;
+  const target = el.empty.style.display === 'none' ? el.status : $('#ingest-status');
+  let failed = '';
+  for (const [n, file] of files.entries()) {
+    if (slot.files.some((f) => f.name === file.name)) { toast(`${file.name} is already added.`); continue; }
+    const start = slot.next ?? slot.chunks;
+    const label = `File ${n + 1} of ${files.length}`;
+    target.textContent = `${label}: reading…`;
+    try {
+      const r = await ingestPdf(file, slot.id, start, ({ page, totalPages }) => {
+        target.textContent = `${label}: page ${page} of ${totalPages}`;
+      });
+      if (!slot.files.length && !slot.renamed) slot.title = file.name.replace(FILE_TYPES, '').slice(0, 40);
+      slot.files.push({ name: file.name, pages: r.pages });
+      slot.chunks += r.chunks;
+      slot.next = start + r.chunks;
+      slot.pages += r.pages;
+      saveState();
+      const note = `✓ Added "${file.name}" (${r.pages} ${/\.pdf$/i.test(file.name) ? 'pages' : 'parts'})`;
+      appendMessage('system', note);
+      await saveMessage(slot.id, 'system', note);
+    } catch (err) {
+      console.error(err);
+      await dbDeleteFrom(slot.id, start);
+      failed = `${file.name}: ${err.message}`;
+      toast(failed, 'error');
+    }
+  }
+  setWorking(false);
+  el.status.textContent = '';
+  if (pick) { pick.disabled = false; $('#ingest-status').textContent = failed; }
+  if (slot.chunks) showChat(true);
+  el.convTitle.textContent = slot.title;
+  renderSlots();
+  updateStorageInfo();
+}
+
+async function dbDeleteFrom(convId, start) {
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('chunks', 'readwrite');
+    tx.objectStore('chunks').delete(IDBKeyRange.bound([convId, start], [convId, Infinity]));
+    tx.oncomplete = res;
+    tx.onerror = () => rej(tx.error);
+  });
+}
+
+function excerpt(question, text) {
+  const terms = queryTerms(question);
+  const parts = text.split('\n');
+  const scores = parts.map((part) => words(part).filter((w) => terms.includes(w)).length);
+  let i = scores.indexOf(Math.max(...scores));
+  let out = parts[i];
+  while (out.length < 250 && ++i < parts.length) out += '\n' + parts[i]; // headings need their text
+  if (/^\p{Ll}/u.test(out)) out = out.replace(/^[^.!?]*[.!?]\s+/, '');
+  if (!/[.!?:"”)]$/.test(out)) out = out.replace(/([.!?])[^.!?]*$/, '$1');
+  return out;
+}
+
+const make = (tag, text = '', cls = '') => Object.assign(document.createElement(tag), { textContent: text, className: cls });
+
+function highlight(node, text, terms) {
+  if (!terms.length) { node.textContent = text; return; }
+  const safe = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])((?:${safe})s?)(?![\\p{L}\\p{N}])`, 'giu');
+  text.split(re).forEach((piece, i) => node.append(i % 2 ? make('mark', piece) : piece));
+}
+
+// Three passages at a time, each with its source and a Copy button.
+function appendResults(query, results) {
+  const div = appendMessage('assistant', results.length ? '' : 'No passages contain those words. Try a word your document uses.');
+  const terms = queryTerms(query);
+  const more = make('button', 'Show more results');
+  let shown = 0;
+  const showNext = () => {
+    for (const r of results.slice(shown, shown + 3)) {
+      const box = make('div', '', 'passage'), head = make('div', '', 'source'), body = make('p');
+      const copy = make('button', 'Copy');
+      copy.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(`${r.text}\n\n(${r.source})`);
+          copy.textContent = 'Copied';
+          setTimeout(() => (copy.textContent = 'Copy'), 2000);
+        } catch { toast('Could not copy. Select the text instead.', 'error'); }
+      };
+      head.append(make('span', `[${++shown}] ${r.source}`), copy);
+      highlight(body, r.text, terms);
+      box.append(head, body);
+      div.insertBefore(box, more.parentNode ? more : null);
+    }
+    if (shown >= results.length) more.remove();
+  };
+  more.onclick = showNext;
+  if (results.length > 3) div.append(more);
+  showNext();
+  return div;
+}
+
+const saveMessage = (convId, role, content, citations) =>
+  dbPut('messages', { convId, idx: nextMsgIdx(), role, content, citations, ts: Date.now() });
+
+function setWorking(on) {
+  busy = on;
+  el.question.disabled = on;
+  el.ask.disabled = on;
+}
+
+// Instant answer: the document's own words, no AI model.
+async function askQuestion() {
+  const q = el.question.value.trim();
+  const slot = currentConv();
+  if (!q || busy || !slot?.chunks) return;
+  el.question.value = '';
+  setWorking(true);
+  appendMessage('user', q);
+  try {
+    await saveMessage(slot.id, 'user', q);
+    const results = (await retrieve(slot.id, q)).map((h) => {
+      const file = h.file ?? slot.fileName ?? '';
+      const unit = /\.(docx|txt|md|markdown)$/i.test(file) ? 'part' : 'page';
+      return { source: `${file}, ${unit} ${h.page}`, text: excerpt(q, h.text) };
+    });
+    appendResults(q, results).scrollIntoView({ block: 'start' });
+    await dbPut('messages', { convId: slot.id, idx: nextMsgIdx(), role: 'assistant', content: '', query: q, results, ts: Date.now() });
+  } catch (err) {
+    appendMessage('assistant', 'Error: ' + err.message);
+  } finally {
+    setWorking(false);
+    suggestWord();
+  }
+}
+
+// A different word from this conversation's documents each time.
+async function suggestWord() {
+  const slot = currentConv();
+  el.chips.replaceChildren();
+  if (!slot?.chunks) return;
+  const db = await openDB();
+  const from = Math.floor(Math.random() * (slot.next ?? slot.chunks));
+  const pick = (start) => new Promise((res) => {
+    const req = db.transaction('chunks').objectStore('chunks').get(IDBKeyRange.bound([slot.id, start], [slot.id, Infinity]));
+    req.onsuccess = () => res(req.result);
+    req.onerror = () => res();
+  });
+  const chunk = (await pick(from)) ?? (await pick(0));
+  const choices = (chunk?.text.match(/\p{L}{5,}/gu) ?? []).filter((w) => !STOP.has(stem(w.toLowerCase())));
+  if (!choices.length || slot.id !== state.activeId) return;
+  const word = choices[Math.floor(Math.random() * choices.length)];
+  const btn = make('button', `Search a term, e.g. ${word}`);
+  btn.dataset.word = word;
+  el.chips.replaceChildren(btn);
+}
+
+/* ── Rename and remove files ── */
+const editBox = $('#edit-box');
+const fileList = (slot) => slot.files ?? (slot.fileName ? [{ name: slot.fileName, pages: slot.pages }] : []);
+
+function openEditor() {
+  const slot = currentConv();
+  if (!slot || isBusy()) return;
+  $('#edit-name').value = slot.title;
+  $('#edit-files').replaceChildren(...fileList(slot).map((f) => {
+    const row = make('div', '', 'file-row'), btn = make('button', 'Remove');
+    btn.onclick = () => { if (confirm(`Remove "${f.name}" from this conversation?`)) removeFile(slot, f); };
+    row.append(make('span', f.name), btn);
+    return row;
+  }));
+  editBox.showModal();
+}
+
+async function removeFile(slot, file) {
+  if (isBusy()) return;
+  editBox.close();
+  setWorking(true);
+  try {
+    const db = await openDB();
+    let removed = 0;
+    await new Promise((res, rej) => {
+      const tx = db.transaction('chunks', 'readwrite');
+      tx.objectStore('chunks').index('byConv').openCursor(IDBKeyRange.only(slot.id)).onsuccess = (e) => {
+        const cur = e.target.result;
+        if (!cur) return;
+        if ((cur.value.file ?? slot.fileName) === file.name) { cur.delete(); removed++; }
+        cur.continue();
+      };
+      tx.oncomplete = res;
+      tx.onerror = tx.onabort = () => rej(tx.error);
+    });
+    slot.next ??= slot.chunks; // new files must not reuse old positions
+    slot.files = fileList(slot).filter((f) => f.name !== file.name);
+    slot.chunks -= removed;
+    slot.pages -= file.pages;
+    saveState();
+  } catch (err) {
+    toast('Could not remove the file: ' + err.message, 'error');
+  } finally {
+    setWorking(false);
+  }
+  await selectSlot(slot.id);
+  updateStorageInfo();
+}
+
+$('#edit-btn').onclick = openEditor;
+$('#edit-close').onclick = () => editBox.close();
+$('#edit-save').onclick = () => {
+  const slot = currentConv();
+  const name = $('#edit-name').value.trim().slice(0, 40);
+  if (slot && name) {
+    slot.title = el.convTitle.textContent = name;
+    slot.renamed = true;
+    saveState();
+    renderSlots();
+  }
+  editBox.close();
+};
+el.clearBtn.addEventListener('click', () => editBox.close());
+
+/* ── Wire up ─────────────────────────────────────────────────── */
+$('#menu-btn').onclick = () => document.body.classList.add('menu');
+$('#scrim').onclick = closeMenu;
+el.chips.onclick = (e) => {
+  if (e.target.tagName !== 'BUTTON') return;
+  el.question.value = e.target.dataset.word;
+  askQuestion();
+};
+// drag a PDF onto the upload screen
+const main = $('#main');
+main.ondragover = (e) => { e.preventDefault(); main.classList.add('dragging'); };
+main.ondragleave = (e) => { if (!main.contains(e.relatedTarget)) main.classList.remove('dragging'); };
+main.ondrop = (e) => {
+  e.preventDefault();
+  main.classList.remove('dragging');
+  handleFiles(e.dataTransfer.files);
+};
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
+const pasteBox = $('#paste-box');
+$('#add-btn').onclick = () => pasteBox.showModal();
+$('#paste-cancel').onclick = () => pasteBox.close();
+$('#paste-files').onclick = () => { pasteBox.close(); $('#add-input').click(); };
+$('#paste-add').onclick = () => {
+  const text = $('#paste-text').value.trim();
+  if (!text) return toast('Paste some text first.', 'error');
+  if (busy) return isBusy();
+  const name = `${text.split('\n')[0].slice(0, 30)} (${new Date().toLocaleTimeString()}).txt`;
+  $('#paste-text').value = '';
+  pasteBox.close();
+  handleFiles([new File([text], name)]);
+};
+$('#add-input').onchange = (e) => { handleFiles(e.target.files); e.target.value = ''; };
+el.newSlot.addEventListener('click', createSlot);
+el.clearBtn.addEventListener('click', clearCurrentSlot);
+el.ask.addEventListener('click', askQuestion);
+el.question.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); askQuestion(); }
+});
+
+/* ── Install + offline ── */
+let installPrompt = null;
+function syncInstall() { document.querySelectorAll('.install').forEach((b) => { b.hidden = !installPrompt; }); }
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; syncInstall(); });
+addEventListener('appinstalled', () => { installPrompt = null; syncInstall(); });
+document.addEventListener('click', async (e) => {
+  if (!e.target.classList.contains('install') || !installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null;
+  syncInstall();
+});
+navigator.serviceWorker?.register('sw.js').catch((e) => console.warn('Offline support unavailable', e));
+
+/* ── Init ────────────────────────────────────────────────────── */
+async function init() {
+  try { await navigator.storage.persist?.(); } catch {}
+  renderSlots();
+  await updateStorageInfo();
+  if (state.activeId) await selectSlot(state.activeId);
+  else renderEmpty();
+}
+init();
+</script>
+</body>
+</html>
