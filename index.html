@@ -102,6 +102,32 @@
   .assistant .source button{width:auto;margin:0;flex:none}
   #edit-name{display:block;width:100%;font-size:16px;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px;margin-top:6px}
   #edit-files .file-row{display:flex;justify-content:space-between;align-items:center}.file-row span{min-width:0;overflow-wrap:anywhere}
+  /* document loading animation */
+  #main{position:relative}
+  #loader{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;background:var(--bg);animation:rise .25s ease-out}
+  #loader[hidden]{display:none}
+  .scan{position:relative;width:96px;height:124px;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 0 0 4px #4f46e5,0 12px 32px #4f46e566}
+  .scan i{display:block;height:8px;margin:12px 14px 0;border-radius:4px;background:#c7caf5;animation:read 1.6s ease-in-out infinite}
+  .scan i:nth-child(2),.scan i:nth-child(3){background:#fbbf24;animation-delay:.25s}
+  .scan i:nth-child(4){animation-delay:.5s}
+  .scan i:nth-child(5){width:45%;animation-delay:.75s}
+  .scan::after{content:"";position:absolute;left:0;right:0;top:0;height:4px;background:#4f46e5;box-shadow:0 0 16px 6px #4f46e588;animation:sweep 1.6s ease-in-out infinite alternate}
+  #loader-text{font-weight:600;overflow-wrap:anywhere}
+  #loader small{color:var(--muted)}
+  #loader .progress{border-radius:3px;overflow:hidden}
+  #loader .bar{transition:width .3s}
+  /* search transition */
+  .searching{align-self:flex-start;display:flex;align-items:center;gap:6px;padding:12px;color:var(--muted);font-size:14px}
+  .searching i{width:9px;height:9px;border-radius:50%;background:#fbbf24;animation:hop .9s ease-in-out infinite}
+  .searching i:nth-child(2){animation-delay:.15s}.searching i:nth-child(3){animation-delay:.3s}
+  .fresh{animation:rise .4s ease-out}
+  .fresh .passage{animation:rise .45s ease-out both}
+  .fresh .passage:nth-of-type(2){animation-delay:.15s}.fresh .passage:nth-of-type(3){animation-delay:.3s}
+  @keyframes sweep{to{top:calc(100% - 4px)}}
+  @keyframes read{50%{opacity:.35;transform:translateX(4px)}}
+  @keyframes hop{50%{transform:translateY(-6px);opacity:.5}}
+  @keyframes rise{from{opacity:0;transform:translateY(18px)}}
+  @media(prefers-reduced-motion:reduce){#loader,#loader *,.searching i,.fresh,.fresh .passage{animation:none!important}}
 </style>
 <script type="importmap">
 {
@@ -593,6 +619,20 @@ async function clearCurrentSlot() {
   toast('Document cleared', 'ok');
 }
 
+/* ── Animations ── */
+const pause = (ms) => new Promise((res) => setTimeout(res, ms));
+const loader = document.createElement('div');
+loader.id = 'loader';
+loader.hidden = true;
+loader.setAttribute('role', 'status');
+loader.innerHTML = '<div class="scan" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div id="loader-text"></div><div class="progress"><div class="bar"></div></div><small>Please wait while your document is prepared.</small>';
+$('#main').append(loader);
+function showLoading(text, fraction = 0) {
+  loader.hidden = false;
+  loader.querySelector('#loader-text').textContent = text;
+  loader.querySelector('.bar').style.width = `${Math.round(fraction * 100)}%`;
+}
+
 /* ── File handling ───────────────────────────────────────────── */
 async function handleFiles(list) {
   const files = [...list].filter((f) => FILE_TYPES.test(f.name));
@@ -611,10 +651,16 @@ async function handleFiles(list) {
     const start = slot.next ?? slot.chunks;
     const label = `File ${n + 1} of ${files.length}`;
     target.textContent = `${label}: reading…`;
+    showLoading(`Reading ${file.name} (${label.toLowerCase()})`);
+    const seen = pause(1200); // long enough to be noticed, even for tiny files
     try {
       const r = await ingestPdf(file, slot.id, start, ({ page, totalPages }) => {
         target.textContent = `${label}: page ${page} of ${totalPages}`;
+        showLoading(`Reading ${file.name}: page ${page} of ${totalPages}`, page / totalPages);
       });
+      await seen;
+      showLoading(`Reading ${file.name}: done`, 1);
+      await pause(300);
       if (!slot.files.length && !slot.renamed) slot.title = file.name.replace(FILE_TYPES, '').slice(0, 40);
       slot.files.push({ name: file.name, pages: r.pages });
       slot.chunks += r.chunks;
@@ -631,6 +677,7 @@ async function handleFiles(list) {
       toast(failed, 'error');
     }
   }
+  loader.hidden = true;
   setWorking(false);
   el.status.textContent = '';
   if (pick) { pick.disabled = false; $('#ingest-status').textContent = failed; }
@@ -718,18 +765,28 @@ async function askQuestion() {
   el.question.value = '';
   setWorking(true);
   appendMessage('user', q);
+  const searching = make('div', '', 'searching');
+  searching.setAttribute('role', 'status');
+  searching.append(make('i'), make('i'), make('i'), make('span', 'Searching your documents…'));
+  el.chat.append(searching);
+  el.chat.scrollTop = el.chat.scrollHeight;
   try {
     await saveMessage(slot.id, 'user', q);
-    const results = (await retrieve(slot.id, q)).map((h) => {
+    const [hits] = await Promise.all([retrieve(slot.id, q), pause(700)]);
+    searching.remove();
+    const results = hits.map((h) => {
       const file = h.file ?? slot.fileName ?? '';
       const unit = /\.(docx|txt|md|markdown)$/i.test(file) ? 'part' : 'page';
       return { source: `${file}, ${unit} ${h.page}`, text: excerpt(q, h.text) };
     });
-    appendResults(q, results).scrollIntoView({ block: 'start' });
+    const answer = appendResults(q, results);
+    answer.classList.add('fresh');
+    answer.scrollIntoView({ block: 'start' });
     await dbPut('messages', { convId: slot.id, idx: nextMsgIdx(), role: 'assistant', content: '', query: q, results, ts: Date.now() });
   } catch (err) {
     appendMessage('assistant', 'Error: ' + err.message);
   } finally {
+    searching.remove();
     setWorking(false);
     suggestWord();
   }
