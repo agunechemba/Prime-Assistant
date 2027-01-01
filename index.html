@@ -417,7 +417,8 @@ async function retrieve(convId, question) {
     };
   });
   const score = (f) => f.tf.reduce((sum, n, i) => sum + (n ? Math.log(1 + total / df[i]) * n / (n + 1.2) : 0), 0);
-  const best = found.map((f) => ({ idx: f.idx, s: score(f) })).sort((a, b) => b.s - a.s).slice(0, TOP_K);
+  const best = found.map((f) => ({ idx: f.idx, s: score(f) })).sort((a, b) => b.s - a.s).slice(0, TOP_K)
+    .sort((a, b) => a.idx - b.idx); // show in reading order: by file, then page
   return Promise.all(best.map((b) => new Promise((res, rej) => {
     const req = store().get([convId, b.idx]);
     req.onsuccess = () => res(req.result);

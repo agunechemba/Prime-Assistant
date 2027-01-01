@@ -1,5 +1,5 @@
 // Change VERSION whenever you upload a new index.html.
-const VERSION = 'prime-v4';
+const VERSION = 'prime-v5';
 const CDN = 'https://cdn.jsdelivr.net/npm/';
 const SHELL = ['./', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   CDN + 'pdfjs-dist@4.0.379/build/pdf.min.mjs',
