@@ -128,6 +128,14 @@
   @keyframes hop{50%{transform:translateY(-6px);opacity:.5}}
   @keyframes rise{from{opacity:0;transform:translateY(18px)}}
   @media(prefers-reduced-motion:reduce){#loader,#loader *,.searching i,.fresh,.fresh .passage{animation:none!important}}
+  #backup-row{display:flex;gap:8px;flex-shrink:0}
+  #backup-row button{flex:1;font-size:13px}
+  #more{position:relative;flex-shrink:0}
+  #more[hidden],#more-list[hidden]{display:none}
+  #more-btn{min-width:44px;font-size:20px;line-height:1}
+  #more-list{position:absolute;right:0;top:calc(100% + 6px);z-index:8;min-width:210px;padding:6px;display:flex;flex-direction:column;gap:4px;background:var(--panel);border:1px solid var(--border);border-radius:12px;box-shadow:0 12px 32px #0006}
+  #more-list button{text-align:left;border-color:transparent;white-space:nowrap}
+  #more-delete{color:var(--danger)}
 </style>
 <script type="importmap">
 {
@@ -152,14 +160,18 @@
     <button id="new-slot">+ New conversation</button>
     <button class="install" hidden>Install app</button>
     <div id="storage-info">Storage: —</div>
+    <div id="backup-row"><button id="backup-btn">Backup</button><button id="import-btn">Import</button></div>
+    <input type="file" id="import-input" accept=".json,application/json">
   </aside>
   <main id="main">
     <div id="header">
       <button id="menu-btn" aria-label="Conversations">☰</button>
       <div class="title" id="conv-title">No conversation</div>
-      <button id="add-btn" style="display:none">+ Add</button>
       <input type="file" id="add-input" accept=".pdf,.docx,.txt,.md,.markdown" multiple>
-      <button id="edit-btn" style="display:none">Edit</button>
+      <div id="more" hidden>
+        <button id="more-btn" aria-label="More options" aria-haspopup="true" aria-expanded="false">⋮</button>
+        <div id="more-list" hidden><button id="add-btn" style="display:none">+ Add</button><button id="edit-btn" style="display:none">Edit</button><button id="more-export">Export conversation</button><button id="more-delete">Delete conversation</button></div>
+      </div>
       <div class="status" id="status"></div>
     </div>
     <div id="chat"></div>
@@ -451,11 +463,14 @@ function renderSlots() {
   for (const s of state.slots) {
     const div = document.createElement('div');
     div.className = 'slot' + (s.id === state.activeId ? ' active' : '');
-    div.innerHTML = `<button class="open"><div class="title">${escapeHtml(s.title)}</div><div class="meta">${s.chunks ? (s.files?.length > 1 ? s.files.length + ' files, ' : '') + s.pages + ' pages' : 'Empty'}</div></button><button aria-label="Delete">×</button>`;
+    div.innerHTML = `<button class="open"><div class="title">${escapeHtml(s.title)}</div><div class="meta">${s.chunks ? (s.files?.length > 1 ? s.files.length + ' files, ' : '') + s.pages + ' pages' : 'Empty'}</div></button>`;
     div.firstChild.onclick = () => selectSlot(s.id);
-    div.lastChild.onclick = () => { if (!isBusy() && confirm(`Delete "${s.title}"? This cannot be undone.`)) deleteSlot(s.id); };
     el.slots.appendChild(div);
   }
+  // the ⋮ menu acts on the open conversation
+  $('#more').hidden = !currentConv();
+  $('#more-export').disabled = !currentConv()?.chunks;
+  toggleMore(false);
   const full = state.slots.length >= MAX_SLOTS;
   el.newSlot.disabled = full;
   el.newSlot.textContent = full ? `Limit of ${MAX_SLOTS} reached` : '+ New conversation';
@@ -877,6 +892,87 @@ $('#edit-save').onclick = () => {
   editBox.close();
 };
 el.clearBtn.addEventListener('click', () => editBox.close());
+
+/* ── Backup and import ── */
+// Everything, or just the one conversation passed in. Both files work with Import.
+async function backupData(only) {
+  if (isBusy()) return;
+  if (!state.slots.length) return toast('Nothing to back up yet.', 'error');
+  try {
+    const conversations = [];
+    for (const slot of only ? [only] : state.slots) {
+      conversations.push({ slot, chunks: await dbGetAll('chunks', slot.id), messages: await dbGetAll('messages', slot.id) });
+    }
+    const blob = new Blob([JSON.stringify({ app: 'prime-assistant', version: 1, conversations })], { type: 'application/json' });
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `prime-assistant-${only ? only.title.replace(/[^\p{L}\p{N}]+/gu, '-') : 'backup'}-${new Date().toISOString().slice(0, 10)}.json` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    toast(`${only ? 'Export' : 'Backup'} file created. Check your downloads.`, 'ok');
+  } catch (err) {
+    toast(`${only ? 'Export' : 'Backup'} failed: ${err.message}`, 'error');
+  }
+}
+
+// Adds conversations from a backup; ones that already hold documents are left untouched.
+async function importData(file) {
+  if (!file || isBusy()) return;
+  setWorking(true);
+  let added = 0, skipped = 0;
+  try {
+    const data = JSON.parse(await file.text());
+    if (data?.app !== 'prime-assistant' || !Array.isArray(data.conversations)) throw new Error('This is not a Prime Assistant backup.');
+    const db = await openDB();
+    for (const { slot, chunks, messages } of data.conversations) {
+      if (typeof slot?.id !== 'string' || !Array.isArray(chunks) || !Array.isArray(messages)) throw new Error('The backup file is damaged.');
+      const at = state.slots.findIndex((s) => s.id === slot.id);
+      if (state.slots[at]?.chunks || (at < 0 && state.slots.length >= MAX_SLOTS)) { skipped++; continue; }
+      await new Promise((res, rej) => {
+        const tx = db.transaction(['chunks', 'messages'], 'readwrite');
+        for (const c of chunks) tx.objectStore('chunks').put({ ...c, convId: slot.id });
+        for (const m of messages) tx.objectStore('messages').put({ ...m, convId: slot.id });
+        tx.oncomplete = res;
+        tx.onerror = tx.onabort = () => rej(tx.error);
+      });
+      const clean = {
+        id: slot.id, title: String(slot.title ?? 'Imported conversation').slice(0, 40), renamed: !!slot.renamed,
+        createdAt: Number(slot.createdAt) || Date.now(), chunks: chunks.length, pages: Number(slot.pages) || 0,
+        next: Number(slot.next ?? slot.chunks) || 0, fileName: slot.fileName ? String(slot.fileName) : null,
+      };
+      if (Array.isArray(slot.files)) clean.files = slot.files.map((f) => ({ name: String(f.name), pages: Number(f.pages) || 0 }));
+      if (at < 0) state.slots.push(clean); else state.slots[at] = clean;
+      saveState();
+      added++;
+    }
+    toast(`Imported ${added} conversation${added === 1 ? '' : 's'}.${skipped ? ` Skipped ${skipped} (already here, or the ${MAX_SLOTS} limit is reached).` : ''}`, 'ok');
+  } catch (err) {
+    toast('Import failed: ' + err.message, 'error');
+  } finally {
+    setWorking(false);
+  }
+  renderSlots();
+  updateStorageInfo();
+  const open = state.slots.find((s) => s.id === state.activeId) ?? state.slots[0];
+  if (added && open) await selectSlot(open.id);
+}
+$('#backup-btn').onclick = () => backupData();
+$('#import-btn').onclick = () => $('#import-input').click();
+$('#import-input').onchange = (e) => { importData(e.target.files[0]); e.target.value = ''; };
+
+/* ── Conversation menu ── */
+function toggleMore(open) {
+  $('#more-list').hidden = !open;
+  $('#more-btn').setAttribute('aria-expanded', String(open));
+}
+$('#more-list').addEventListener('click', () => toggleMore(false));
+$('#more-btn').onclick = () => toggleMore($('#more-list').hidden);
+document.addEventListener('click', (e) => { if (!$('#more').contains(e.target)) toggleMore(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') toggleMore(false); });
+$('#more-export').onclick = () => { toggleMore(false); const slot = currentConv(); if (slot) backupData(slot); };
+$('#more-delete').onclick = () => {
+  toggleMore(false);
+  const slot = currentConv();
+  if (slot && !isBusy() && confirm(`Delete "${slot.title}"? This cannot be undone.`)) deleteSlot(slot.id);
+};
 
 /* ── Wire up ─────────────────────────────────────────────────── */
 $('#menu-btn').onclick = () => document.body.classList.add('menu');
